@@ -4,4 +4,4 @@ from .config import AnalysisConfig
 from .models import BundleProfile, ComparisonResult
 
 __all__ = ["AnalysisConfig", "BundleProfile", "ComparisonResult"]
-__version__ = "0.2.0"
+__version__ = "0.4.0"

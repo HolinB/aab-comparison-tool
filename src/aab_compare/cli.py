@@ -120,7 +120,16 @@ def _core_analysis_incomplete(report: Path) -> bool:
     except (OSError, json.JSONDecodeError, KeyError):
         return True
     warnings = result.get("warnings", [])
-    return any(str(item).startswith("DEX 解析失败") for item in warnings)
+    if any(str(item).startswith("DEX 解析失败") for item in warnings):
+        return True
+    for side in result.get("deep_verification", {}).get("sides", {}).values():
+        if side["dex_methods"] > 0 and side["recovered_methods"] == 0:
+            return True
+        for module in side["decompiler"]["modules"].values():
+            if any(run["status"] != "finished" or run["exit_code"] not in {0, 3}
+                   for run in module["invocations"].values()):
+                return True
+    return False
 
 
 def _resource_inventory_confidence(projection_diagnostics: dict[str, object]) -> float:
@@ -221,7 +230,14 @@ def execute_compare(
     ownership: OwnershipConfig | None = None,
     selection_diagnostics: Mapping[str, object] | None = None,
     _verified_provenance: Mapping[str, VerifiedProvenance] | None = None,
+    engine_version: str = "v1",
+    left_mapping: Path | None = None,
+    right_mapping: Path | None = None,
 ) -> Path:
+    if engine_version not in {"v1", "v2"}:
+        raise ValueError("engine_version must be v1 or v2")
+    if (left_mapping or right_mapping) and (engine_version != "v2" or mode == "legacy"):
+        raise ValueError("mapping overrides require the v2 non-legacy engine")
     left_path = left_path.resolve()
     right_path = right_path.resolve()
     if mode not in {"owned", "heuristic", "legacy"}:
@@ -263,6 +279,9 @@ def execute_compare(
                     ownership=ownership,
                     selection_diagnostics=selection_diagnostics,
                     _verified_provenance=snapshots,
+                    engine_version=engine_version,
+                    left_mapping=left_mapping,
+                    right_mapping=right_mapping,
                 )
         locked_provenance = _verified_provenance
         analysis_left_path = locked_provenance["left"].artifact_path
@@ -289,6 +308,27 @@ def execute_compare(
         run_metadata["tools"] = manager.status()
     profile_cache = cache or ProfileCache(_profile_cache_root())
     run_metadata["cache_path"] = str(profile_cache.root.resolve())
+    if engine_version == "v2" and mode != "legacy":
+        from .v2.runner import execute
+
+        return execute(
+            analysis_left_path,
+            analysis_right_path,
+            output_dir,
+            config,
+            source_paths=(left_path, right_path),
+            cache_root=profile_cache.root,
+            include_dex=include_dex,
+            use_cache=use_cache,
+            overwrite=overwrite,
+            manager=manager,
+            ensure_tools=ensure_tools,
+            progress=progress,
+            verified=locked_provenance or None,
+            selection=selection_diagnostics,
+            run=run_metadata,
+            mapping_paths=(left_mapping, right_mapping),
+        )
     left = _load_or_analyze(
         analysis_left_path,
         config,
@@ -532,7 +572,15 @@ def _parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--ownership-config", type=Path)
     compare_parser.add_argument("--prepare-provenance", action="store_true")
     compare_parser.add_argument("--offline", action="store_true")
-    compare_parser.add_argument("--jobs", type=int)
+    compare_parser.add_argument("--jobs", type=int,
+                                help="legacy JADX 线程数；深度核验固定单线程保证可重现")
+    compare_parser.add_argument(
+        "--no-deep-verification",
+        action="store_true",
+        help="显式关闭默认 JADX 深度交叉核验（报告保留未验证状态）",
+    )
+    compare_parser.add_argument("--left-mapping", type=Path, help="A 的 R8 mapping 文件")
+    compare_parser.add_argument("--right-mapping", type=Path, help="B 的 R8 mapping 文件")
     compare_parser.add_argument("--no-cache", action="store_true")
     compare_parser.add_argument("--overwrite", action="store_true")
     compare_parser.add_argument("--cache-dir", type=Path)
@@ -664,6 +712,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("输入或配置错误：--prepare-provenance 仅适用于 owned 模式", file=sys.stderr)
             return 2
         config = load_config(args.config)
+        if args.no_deep_verification:
+            config = replace(config, deep_verification=False)
+        if args.mode == "legacy" and (args.left_mapping or args.right_mapping):
+            raise ValueError("legacy mode does not accept deep verification mapping inputs")
         if args.jobs is not None:
             if args.jobs < 1:
                 print("--jobs 必须大于 0", file=sys.stderr)
@@ -698,6 +750,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cache=cache,
                 progress=True,
                 mode=execution_mode,
+                engine_version="v2",
+                left_mapping=args.left_mapping,
+                right_mapping=args.right_mapping,
                 ownership=ownership,
                 selection_diagnostics=selection_diagnostics,
             )
@@ -723,12 +778,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cache=cache,
                 progress=True,
                 mode="heuristic",
+                engine_version="v2",
+                left_mapping=args.left_mapping,
+                right_mapping=args.right_mapping,
                 ownership=None,
                 selection_diagnostics=selection_diagnostics,
             )
         print(f"报告已生成：{report}")
         if _core_analysis_incomplete(report):
-            print("DEX 核心分析不完整，报告不包含确定的综合结论", file=sys.stderr)
+            print("DEX 核心分析或 JADX 全量导出失败，报告保留诊断与覆盖缺口", file=sys.stderr)
             return 4
         return 0
     except (ValueError, FileNotFoundError, ArchiveSecurityError) as error:

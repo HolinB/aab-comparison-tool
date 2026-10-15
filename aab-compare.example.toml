@@ -7,7 +7,17 @@ max_findings_per_dimension = 50
 max_source_evidence = 20
 subprocess_timeout_seconds = 1800
 java_max_heap = "4g"
+deep_verification = true
 
+# Default v2 owned-content fusion. Long methods already belong to business_code.
+[content_weights]
+business_code = 60
+resources = 15
+images = 15
+assets = 5
+manifest = 5
+
+# Used only by --mode legacy.
 [weights]
 business_code = 35
 long_methods = 15

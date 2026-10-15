@@ -2,7 +2,7 @@
 
 `aab-compare` 是一个完全在本机运行的 Android App Bundle 查重工具。日常只需传入两个 AAB；工具优先使用已登记的严格构建归属证据，找不到有效 provenance 时自动切换到 AAB 启发式归属。
 
-默认结果只面向应用产出内容，分别比较：
+默认启用 v2 完整静态分析，输出 Schema v5。报告顶部展示 **自有内容相似度** 和 **全包产物相似度** 两个独立比例，然后展示六项自有内容明细、全包产物差异和每个 ZIP 文件条目的解析覆盖：
 
 - 业务代码
 - 长方法
@@ -11,7 +11,19 @@
 - Manifest
 - Assets
 
-AndroidX、Google、Kotlin/KotlinX、JetBrains、Facebook 等公开库，以及常见 SDK 和工具生成内容会被过滤。六项结果独立展示，不生成容易掩盖差异的综合分。原八维全包算法仍可通过 `--mode legacy` 显式使用。
+自有内容比例使用业务代码 60%、其他资源 15%、图片 15%、Assets 5%、Manifest 5%；长方法已包含在业务代码中，不重复加权。权重参考公开查重方案的设计原则，属于尚未经过数据集校准的工程初始值。存在解析缺口时明确显示估算或不可确定，并保留每项贡献、未知权重和保守范围。研究来源、公式及配置见 [综合相似度规则](docs/OVERALL_SIMILARITY.md)。
+
+全包产物比例按所有解压文件的相同内容分块字节计算，包括公共 SDK、Native、未知二进制、构建元数据和签名文件。分块保留小范围修改后的主体内容证据；ZIP 压缩、顺序与路径变化单列。该比例衡量产物内容重合程度，其范围与自有语义内容不同，详见 [全包产物比例](docs/ARTIFACT_SIMILARITY.md)。
+
+六项明细继续独立展示，自有内容结果使用 `overall_similarity`，全包产物结果使用 `artifact_comparison.similarity`；旧 `aggregate` 字段仍为 `null`，仅 legacy 使用其原算法。启发式规则过滤已知公开库与工具生成内容，并明确标注归属依据；严格模式使用已验证的 provenance。
+
+**0.4.0 默认开启 JADX 深度交叉核验**：全模块、全量 Java/JSON 源码导出，结合 R8 mapping、关键方法实现及完整静态调用链核对 DEX 结果。缺失源码、映射歧义和调用图分歧均单列，六项内容分不冒充已证明的业务行为等价。完整方法明细不受 Top 证据上限影响。用法、证据格式及边界见 [深度核验说明](docs/DEEP_VERIFICATION.md)。
+
+全包诊断单列同路径同内容、改名同内容、修改、新增、删除，以及 ELF 加载内容、模块交付、签名和构建元数据。未知字段、未支持的二进制内容和未确定归属都会保留在覆盖清单中；存在缺口的维度显示“不可确定”和部分结果。图片按逻辑项计量，相同像素重新压缩不会降低内容分数。
+
+`--mode legacy` 保留原 v1 八维算法、权重、等级和 Schema v3。新旧分数不能直接混用。完整规则与支持边界见 [v2 规则说明](docs/CONTENT_V2.md)。
+
+完整的安装流程、两项比例推导、JADX 调用链核验、JSON 契约及 Nearish 实例见 [0.4.0 技术设计与结果解读](docs/TECHNICAL_GUIDE_0_4_0.md)；命令参数和常见问题见 [使用说明](docs/USAGE.md)。
 
 ## 环境要求
 
@@ -43,6 +55,8 @@ uv run aab-compare tools install --tool-dir .aab-compare-cache/tools
 uv run aab-compare app-a.aab app-b.aab
 ```
 
+若 AAB 中未包含 R8 mapping，可追加 `--left-mapping A-mapping.txt --right-mapping B-mapping.txt`。默认会记录缺失 mapping 的覆盖缺口；不会从不相关的构建目录猜测。严格模式优先使用已验证快照。
+
 分析完成后打开：
 
 ```text
@@ -54,7 +68,7 @@ aab-compare-output/app-a-vs-app-b/report.md
 直接比较会按以下顺序选择分析策略：
 
 1. 精确匹配本机 provenance registry，并重新验证 ownership TOML、AAB、R8 mapping、resource merger 和 lock 后，执行严格 owned 分析。
-2. 没有匹配记录或严格证据失效时，执行 AAB 启发式 owned 分析，并在报告顶部标明置信边界。
+2. 没有匹配记录或严格证据失效时，执行 AAB 启发式 owned 分析，并在报告顶部标明归属依据和解析覆盖。
 
 普通双文件比较不会运行 Gradle 或改写 provenance。需要严格自有归属时，先显式准备一次：
 
@@ -118,11 +132,11 @@ output/comparison/
 └── logs/run.json
 ```
 
-- `report.md`：owned 模式下为六项独立分数、双向覆盖率、归因、Top 证据和告警，不产生综合分或等级。
-- `analysis.json`：Schema v3 的稳定画像与结果；owned 模式的 `aggregate` 固定为 `null`，`ownership.strategy` 标明 `strict_provenance` 或 `heuristic_aab`。
+- `report.md`：默认展示自有内容与全包产物两个相似度比例，以及六项内容明细、双向覆盖率、归因、JADX 核验、产物差异和覆盖缺口。
+- `analysis.json`：默认 Schema v5 稳定结果，内容规则 `content-v2.1`；`overall_similarity` 提供自有内容比例（`owned-weighted-v1`），`artifact_comparison.similarity` 提供全包产物比例（`artifact-chunks-v1`）。`aggregate` 为 `null`，`ownership.strategy` 标明 `strict_provenance` 或 `heuristic_aab`。legacy 仍为 v3。
 - `schema.json`：用于校验结构化结果的 JSON Schema Draft 2020-12 定义。
 - `run.json`：缓存命中、工具路径和本次运行信息；这些易变信息不会写入稳定报告。
-- 代码证据：DEX 指纹详情；JADX 能输出对应类时附双方源码片段。
+- 代码证据：DEX 指纹详情，以及 `evidence/deep/` 下的全量源码归档、R8 mapping、逐方法核验、完整调用图和关键实现。
 - 图片证据：从双方 AAB 直接提取并生成成对缩略图。
 
 ## Legacy 评分
@@ -149,6 +163,8 @@ output/comparison/
 - `long_method_min_instructions`：长方法最低 DEX 指令数，默认 100。
 - `min_method_similarity`：方法最终匹配阈值，默认 0.70。
 - `max_findings_per_dimension`：每维写入报告的最大证据数，默认 50。
+- `max_source_evidence`：关键方法实现摘要数量，默认 20；设为 0 仍全量核验。
+- `deep_verification`：默认 `true`；显式关闭后报告显示未验证状态，也可用 `--no-deep-verification`。
 - `third_party_prefixes` / `business_prefixes`：DEX descriptor 包前缀，如 `Lcom/example/`。
 - `[archive_limits]`：输入大小、解压总量、单条目、条目数和压缩比限制。
 
@@ -174,7 +190,7 @@ output/comparison/
 | 0 | 分析和报告生成完成；高相似度本身不会导致失败 |
 | 2 | 输入、配置或输出目录错误 |
 | 3 | 外部工具安装或校验失败 |
-| 4 | DEX 核心分析不完整，报告仅供诊断 |
+| 4 | DEX 核心解析失败，或 JADX 超时、启动失败、未恢复任何方法；报告保留诊断 |
 | 5 | 未预期内部错误 |
 
 ## 验证

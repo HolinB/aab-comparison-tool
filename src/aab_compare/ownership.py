@@ -138,6 +138,7 @@ class VerifiedProvenance:
     r8_mapping: Mapping[str, frozenset[str]]
     mapping_source: str
     resource_provenance: Mapping[ResourceIdentity, OwnershipEntry]
+    r8_mapping_text: bytes | None = None
 
 
 _PACKAGE = re.compile(r"(?m)^\s*package\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*;?")
@@ -1668,7 +1669,7 @@ def _snapshot_mapping(
     paths: ProvenancePaths,
     artifact_path: Path,
     expected_mapping: object,
-) -> tuple[dict[str, frozenset[str]], str]:
+) -> tuple[dict[str, frozenset[str]], str, bytes]:
     if not isinstance(expected_mapping, dict):
         raise ValueError("invalid mapping record in provenance lock")
     if expected_mapping.get("kind") == "embedded":
@@ -1682,7 +1683,12 @@ def _snapshot_mapping(
             or not mapping
         ):
             raise ValueError("embedded R8 mapping changed while snapshotting")
-        return {key: frozenset(values) for key, values in mapping.items()}, "embedded"
+        assert entry is not None
+        with open_validated_aab(artifact_path, side.archive_limits) as archive:
+            data = archive.read(entry)
+        if hashlib.sha256(data).hexdigest() != expected_mapping.get("sha256"):
+            raise ValueError("embedded R8 mapping changed while snapshotting")
+        return {key: frozenset(values) for key, values in mapping.items()}, "embedded", data
     if expected_mapping.get("kind") != "disk" or paths.r8_mapping is None:
         raise ValueError("invalid disk mapping record in provenance lock")
     try:
@@ -1697,7 +1703,7 @@ def _snapshot_mapping(
     mapping = parse_r8_mapping(data.decode("utf-8", errors="replace"))
     if not mapping:
         raise ValueError(f"unusable R8 mapping for {side.variant}: {paths.r8_mapping}")
-    return {key: frozenset(values) for key, values in mapping.items()}, "disk"
+    return {key: frozenset(values) for key, values in mapping.items()}, "disk", data
 
 
 def _snapshot_resource_provenance(
@@ -1767,7 +1773,7 @@ def verified_provenance_snapshot(
                 side,
                 locked_side.get("source_files"),
             )
-            r8_mapping, mapping_source = _snapshot_mapping(
+            r8_mapping, mapping_source, mapping_text = _snapshot_mapping(
                 side,
                 paths,
                 artifact_path,
@@ -1788,6 +1794,7 @@ def verified_provenance_snapshot(
                 r8_mapping=r8_mapping,
                 mapping_source=mapping_source,
                 resource_provenance=resource_provenance,
+                r8_mapping_text=mapping_text,
             )
         yield snapshots
 

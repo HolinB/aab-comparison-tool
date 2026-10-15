@@ -282,6 +282,12 @@ def _difference_summary(result: ComparisonResult) -> list[str]:
 
 
 def _markdown(result: ComparisonResult) -> str:
+    if result.schema_version in {4, 5}:
+        from .v2.model import Result
+        from .v2.report import markdown
+
+        assert isinstance(result, Result)
+        return markdown(result)
     if result.mode == "owned":
         return _owned_markdown(result)
     if result.aggregate is None:
@@ -506,12 +512,20 @@ def render_report(
     source_roots: tuple[Path | None, Path | None] | None = None,
     bundle_paths: tuple[Path, Path] | None = None,
     run_metadata: dict[str, object] | None = None,
+    deep_evidence: Path | None = None,
 ) -> Path:
     output = prepare_output_dir(output_dir, overwrite=overwrite)
     _write_evidence(result, output, source_roots, bundle_paths)
+    if deep_evidence is not None:
+        shutil.copytree(deep_evidence, output / "evidence" / "deep")
     (output / "data" / "analysis.json").write_text(result.to_json(), encoding="utf-8")
+    report_schema = ANALYSIS_JSON_SCHEMA
+    if result.schema_version in {4, 5}:
+        from .v2.schema import ANALYSIS_V4_SCHEMA, ANALYSIS_V5_SCHEMA
+
+        report_schema = ANALYSIS_V5_SCHEMA if result.schema_version == 5 else ANALYSIS_V4_SCHEMA
     (output / "data" / "schema.json").write_text(
-        json.dumps(ANALYSIS_JSON_SCHEMA, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        json.dumps(report_schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     (output / "logs" / "run.json").write_text(

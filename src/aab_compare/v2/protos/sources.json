@@ -1,0 +1,18 @@
+{
+  "aapt2_proto_version": "7.3.0-alpha07-8248216",
+  "bundletool_sha256": "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29",
+  "bundletool_version": "1.18.3",
+  "descriptor_sha256": "ee6f780f476162d5d79a36438d0893a22de77a456edca2896b12abd4cd984b39",
+  "generator": "libprotoc 29.3",
+  "inputs": {
+    "Configuration.proto": "42c5bdbcb03ea238fbc355587d0dbf4d957ac977a039cf03722bb3a8177bbb1a",
+    "Resources.proto": "b3303bf8772e4a878fbc6c69613c798cdd4ab3631eef48dc28f4fb6e3e5ebddc",
+    "app_dependencies.proto": "63ed64d7c881257a50b794695b62f8e455d4a8ce7a54ac9f9a850e7163ab2eb5",
+    "config.proto": "d8c3a05ce1aff7e22e7a958b0cf5986d66b00e302b7ec6ada966e30e475633fd",
+    "files.proto": "a419a5c510ad861772d465da9c9673155cb48ea2c74584ef7f6d26474ca83316",
+    "google/protobuf/wrappers.proto": "a26c1d6ec73a592ac31796289a61ceffe2db2453ff427dfdd7697aac50844280",
+    "runtime_enabled_sdk_config.proto": "bdeecc95cc56635e182279ad54479cb09d7a99fafd3d01619436e228943e99a9",
+    "targeting.proto": "47f3c2f7b26f6f1ad4e083b757e203f718f6062c4b7546beacd385546e51ed36"
+  },
+  "source": "https://github.com/google/bundletool/releases/tag/1.18.3"
+}

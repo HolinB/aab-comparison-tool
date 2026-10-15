@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import math
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,33 @@ DIMENSION_WEIGHTS: dict[str, int] = {
     "assets_native": 10,
     "build_structure": 7,
 }
+
+# Engineering prior for disjoint owned-content categories, not fitted accuracy.
+# Long methods are already included in business_code.
+CONTENT_WEIGHTS: dict[str, float] = {
+    "business_code": 60.0,
+    "resources": 15.0,
+    "images": 15.0,
+    "assets": 5.0,
+    "manifest": 5.0,
+}
+
+
+def validate_content_weights(weights: Mapping[str, float]) -> None:
+    if set(weights) != set(CONTENT_WEIGHTS):
+        raise ValueError(
+            "content_weights must contain exactly the five disjoint content dimensions"
+        )
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 <= value <= 100
+        or not math.isfinite(value)
+        for value in weights.values()
+    ):
+        raise ValueError("content_weights must be finite nonnegative numbers")
+    if not math.isclose(math.fsum(weights.values()), 100.0, rel_tol=0, abs_tol=1e-9):
+        raise ValueError("content_weights must sum to 100")
 
 
 @dataclass(frozen=True)
@@ -42,6 +71,7 @@ class AnalysisConfig:
     jobs: int = 0
     subprocess_timeout_seconds: int = 1800
     java_max_heap: str = "4g"
+    deep_verification: bool = True
     archive_limits: ArchiveLimits = field(default_factory=ArchiveLimits)
     third_party_prefixes: tuple[str, ...] = (
         "Landroid/",
@@ -83,8 +113,10 @@ class AnalysisConfig:
         "Ltop/zibin/luban/",
     )
     business_prefixes: tuple[str, ...] = ()
+    content_weights: dict[str, float] = field(default_factory=lambda: dict(CONTENT_WEIGHTS))
 
     def __post_init__(self) -> None:
+        validate_content_weights(self.content_weights)
         if set(self.weights) != set(DIMENSION_WEIGHTS):
             raise ValueError("weights must contain exactly the eight supported dimensions")
         if sum(self.weights.values()) != 100:
@@ -93,6 +125,8 @@ class AnalysisConfig:
             raise ValueError("long_method_min_instructions must be positive")
         if not 0 <= self.min_method_similarity <= 1:
             raise ValueError("min_method_similarity must be between 0 and 1")
+        if not isinstance(self.deep_verification, bool):
+            raise ValueError("deep_verification must be boolean")
 
 
 def load_config(path: Path | None) -> AnalysisConfig:
@@ -110,6 +144,10 @@ def load_config(path: Path | None) -> AnalysisConfig:
         merged_weights = dict(defaults.weights)
         merged_weights.update(changes["weights"])
         changes["weights"] = merged_weights
+    if "content_weights" in changes:
+        if not isinstance(changes["content_weights"], dict):
+            raise ValueError("content_weights must be a table")
+        changes["content_weights"] = defaults.content_weights | changes["content_weights"]
     if "levels" in changes:
         merged_levels = dict(defaults.levels)
         merged_levels.update(changes["levels"])
