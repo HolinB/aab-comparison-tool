@@ -1,15 +1,37 @@
 # 全包产物相似度
 
-报告同时展示两个比例：
+默认报告在首页展示两个主比例，在全包产物差异中展示逐文件 SHA-256 匹配率。
 
 | 比例 | 对象 | 计量方式 | JSON 位置 |
 |---|---|---|---|
 | 自有内容相似度 | 当前归属规则认定的业务代码、资源、图片、Assets、Manifest | 五个互斥维度按 60/15/15/5/5 加权；缺口明确标为估算或不可确定 | `overall_similarity` |
 | 全包产物相似度 | AAB 中所有文件的解压内容，包括公共 SDK、Native、未知二进制、mapping 等构建元数据及签名文件 | 相同内容分块的字节量占两侧总字节量的对称比例 | `artifact_comparison.similarity` |
+| 逐文件 SHA-256 匹配率 | AAB 中每个文件条目的完整解压内容 | 完整文件 SHA-256 的一对一匹配比例，区分路径保持、路径移动、修改、新增和删除 | `artifact_comparison.file_sha256` |
 
-全包规则版本为 `artifact-chunks-v1`，包版本继续为 0.4.0，报告继续为 Schema v5。新增字段位于原本可扩展的 artifact_comparison 中，Schema 保持该字段可选以接受已有 v5 报告；新 CLI 默认计算并输出。只比较内存画像的低层 `compare_profiles` 没有读取实际 AAB 字节，不会编造全包分块结果，报告显示“未计算”。
+`aab-compare 0.4.0` 的默认 CLI 同时输出 `artifact-chunks-v1` 和 `file-sha256-v1`。两项在 Schema v5 中均为可选字段，缺失表示该次比较未计算此项。低层 `v2.runner.compare_profiles` 可直接从画像中的文件清单计算逐文件结果。分块比例由完整 CLI 从 AAB 字节或其分块缓存计算。
 
-## 公式与完整范围
+## 文件 SHA-256 规则
+
+`file-sha256-v1` 使用清单中每个文件解压后的完整 SHA-256。配对覆盖整个 AAB，可以跨模块、类别和 ABI。每个文件至多配对一次，目录条目跳过，空文件计为一个文件。按以下顺序确定结果。
+
+| 顺序 | 状态 | 配对依据 |
+|---|---|---|
+| 1 | `unchanged` | 同路径且 SHA-256 相同 |
+| 2 | `moved` | 在剩余条目中匹配 SHA-256 相同的文件。两侧按路径排序，内容相同的副本按出现次数配对 |
+| 3 | `modified` | 前两步后同一路径仍在两侧，SHA-256 不同 |
+| 4 | `removed` / `added` | A 或 B 侧最后剩余的文件 |
+
+例如两个内容不同的文件互换名称且字节原样保留，会产生两条 `moved` 记录。`matched_files` 是 `unchanged` 和 `moved` 的配对数之和。
+
+```text
+score = 200 × matched_files / (left_files + right_files)
+```
+
+每对匹配权重相同。仅一侧有文件时为 0%，两侧文件清单都为空时 `score` 为 `null`，报告显示 N/A。若内容修改了一个字节，该文件就失去整文件匹配，保留下来的内容仍可在分块比例中体现。
+
+`data/analysis.json` 的 `artifact_comparison.file_sha256.entries` 和 `evidence/file-sha256.jsonl` 按相同顺序保存全部明细。每条含 `status`、`left` 和 `right`。存在的一侧记录归档内路径 `path` 与 64 个小写十六进制字符的 `sha256`。新增时 `left` 为 `null`，删除时 `right` 为 `null`。
+
+## 全包分块公式与范围
 
 将每个 ZIP 文件条目的解压字节顺序划分为不重叠分块，以 SHA-256 和块长度识别相同内容。在同一模块、内容类别和 Native ABI 内，对重复块按出现次数取交集：
 

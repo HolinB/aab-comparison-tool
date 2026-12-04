@@ -186,6 +186,17 @@ Registry 只负责找到 ownership TOML，不属于归属证据。每次严格�
 
 通过 `--config` TOML 的 `[content_weights]` 修改五个维度的非负权重，合计必须为 100；可写小数，不接受长方法、依赖或 Native 等额外键。`[weights]` 仅控制 legacy，JADX 深度核验继续默认开启。研究依据、估算假设与权重敏感性见 [综合规则](OVERALL_SIMILARITY.md)。
 
+### 4.1 查看文件匹配率和改名明细
+
+在 `report.md` 的“全包产物差异 → 文件 SHA-256 规则”查看两侧文件数、哈希相同的配对数和匹配率。新报告按文件数计量，`unchanged` 和 `moved` 都计入匹配。`modified`、`added` 和 `removed` 可用于定位其余差异。旧 v5 报告缺少 `file_sha256` 时，该次比较未计算此项。[配对顺序和公式](ARTIFACT_SIMILARITY.md#文件-sha-256-规则)
+
+在新报告的输出目录内，可以用 `jq` 查看汇总，再列出内容相同且路径变化的文件。
+
+```bash
+jq '.artifact_comparison.file_sha256 | {left_files, right_files, matched_files, score}' data/analysis.json
+jq -c 'select(.status == "moved") | [.left.path, .right.path, .left.sha256]' evidence/file-sha256.jsonl
+```
+
 ## 5. 输出目录
 
 ```text
@@ -198,15 +209,16 @@ aab-compare-output/app-a-vs-app-b/
 │   ├── business_code/
 │   ├── long_methods/
 │   ├── images/
+│   ├── file-sha256.jsonl
 │   └── ...
 └── logs/
     └── run.json
 ```
 
 - `report.md`：主要人工报告。
-- `analysis.json`：默认 Schema v5 稳定结果，`rule_version: content-v2.1`，自有内容 `overall_similarity.rule_version: owned-weighted-v1`，全包产物 `artifact_comparison.similarity.rule_version: artifact-chunks-v1`，`aggregate: null`；legacy 为 v3。
+- `data/analysis.json` 包含 Schema v5 结果与规则版本。逐文件结果读取 `artifact_comparison.file_sha256`（`file-sha256-v1`），全包分块读取 `artifact_comparison.similarity`（`artifact-chunks-v1`），自有内容读取 `overall_similarity`（`owned-weighted-v1`）。
 - `schema.json`：JSON Schema Draft 2020-12。
-- `evidence/`：DEX 文本、资源和成对图片缩略图；`evidence/deep/` 包含全量源码归档、mapping 副本、逐方法核验、关键实现及完整调用图。
+- `evidence/` 包含 DEX 文本、资源和成对图片缩略图。`file-sha256.jsonl` 每行对应一条文件记录。`deep/` 包含全量源码归档、mapping 副本、逐方法核验、关键实现及完整调用图。
 - `run.json`：工具路径、缓存状态和耗时等非确定性运行信息。
 
 直接双文件入口会自动刷新包含合法 `.aab-compare-output` marker 的默认或自定义输出目录。工具拒绝覆盖普通目录、符号链接和未知文件；需要保留旧报告时，请改用新的 `-o` 路径。

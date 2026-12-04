@@ -205,6 +205,11 @@ def _write_evidence(
                     finding.evidence_path = image_path.relative_to(output).as_posix()
                     continue
             finding.evidence_path = evidence_path.relative_to(output).as_posix()
+    file_sha256 = getattr(result, "artifact_comparison", {}).get("file_sha256")
+    if file_sha256 is not None:
+        with (evidence_root / "file-sha256.jsonl").open("w", encoding="utf-8") as stream:
+            for entry in file_sha256["entries"]:
+                stream.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
 
 
 def _score_text(result: ComparisonResult) -> str:

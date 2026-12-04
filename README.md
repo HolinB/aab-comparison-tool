@@ -1,29 +1,29 @@
 # AAB Compare
 
-`aab-compare` 是一个完全在本机运行的 Android App Bundle 查重工具。日常只需传入两个 AAB；工具优先使用已登记的严格构建归属证据，找不到有效 provenance 时自动切换到 AAB 启发式归属。
+`aab-compare` 在本机比较两个 Android App Bundle（AAB）。当前版本为 **0.4.0**，默认使用 `content-v2.1` 内容规则，输出 Schema v5。工具优先使用已验证的构建归属证据，缺少有效证据时使用 AAB 启发式归属。
 
-默认启用 v2 完整静态分析，输出 Schema v5。报告顶部展示 **自有内容相似度** 和 **全包产物相似度** 两个独立比例，然后展示六项自有内容明细、全包产物差异和每个 ZIP 文件条目的解析覆盖：
+| 要核对的内容 | 计算方式 | `data/analysis.json` 字段 |
+|---|---|---|
+| 自有内容有多相似 | 业务代码 60%、其他资源 15%、图片 15%、Assets 5%、Manifest 5%。长方法作为代码子集单列 | `overall_similarity` |
+| 两个 AAB 有多少相同内容 | 按相同分块的解压字节量计分，覆盖公共 SDK、Native、构建元数据和签名文件 | `artifact_comparison.similarity` |
+| 有多少个文件内容完全相同 | 按 `file-sha256-v1` 逐个配对解压文件，同路径相同和异路径同内容均计入匹配对数 | `artifact_comparison.file_sha256` |
+| 两个 AAB 文件是否完全一致 | 比较整个归档的 SHA-256，结果为布尔值 | `artifact_comparison.archive_sha256_equal` |
 
-- 业务代码
-- 长方法
-- 图片
-- 其他资源
-- Manifest
-- Assets
+报告首页展示自有内容和全包分块两个比例。自有内容权重为工程初始值，解析或归属有缺口时列出部分结果、估算或可确定的范围。产物差异列出逐文件配对、ZIP 压缩和顺序变化、ELF 加载内容、模块交付及签名元数据。覆盖清单保留每个文件条目的解析状态。
 
-自有内容比例使用业务代码 60%、其他资源 15%、图片 15%、Assets 5%、Manifest 5%；长方法已包含在业务代码中，不重复加权。权重参考公开查重方案的设计原则，属于尚未经过数据集校准的工程初始值。存在解析缺口时明确显示估算或不可确定，并保留每项贡献、未知权重和保守范围。研究来源、公式及配置见 [综合相似度规则](docs/OVERALL_SIMILARITY.md)。
+默认启用 JADX 深度交叉核验，导出各模块的 Java 与 JSON 源码，结合 R8 mapping、关键方法实现和完整静态调用链核对 DEX 结果。逐方法证据记录源码缺失、映射歧义和调用图分歧。`--mode legacy` 使用原 v1 八维算法、权重、等级和 Schema v3。
 
-全包产物比例按所有解压文件的相同内容分块字节计算，包括公共 SDK、Native、未知二进制、构建元数据和签名文件。分块保留小范围修改后的主体内容证据；ZIP 压缩、顺序与路径变化单列。该比例衡量产物内容重合程度，其范围与自有语义内容不同，详见 [全包产物比例](docs/ARTIFACT_SIMILARITY.md)。
+## 文档导航
 
-六项明细继续独立展示，自有内容结果使用 `overall_similarity`，全包产物结果使用 `artifact_comparison.similarity`；旧 `aggregate` 字段仍为 `null`，仅 legacy 使用其原算法。启发式规则过滤已知公开库与工具生成内容，并明确标注归属依据；严格模式使用已验证的 provenance。
-
-**0.4.0 默认开启 JADX 深度交叉核验**：全模块、全量 Java/JSON 源码导出，结合 R8 mapping、关键方法实现及完整静态调用链核对 DEX 结果。缺失源码、映射歧义和调用图分歧均单列，六项内容分不冒充已证明的业务行为等价。完整方法明细不受 Top 证据上限影响。用法、证据格式及边界见 [深度核验说明](docs/DEEP_VERIFICATION.md)。
-
-全包诊断单列同路径同内容、改名同内容、修改、新增、删除，以及 ELF 加载内容、模块交付、签名和构建元数据。未知字段、未支持的二进制内容和未确定归属都会保留在覆盖清单中；存在缺口的维度显示“不可确定”和部分结果。图片按逻辑项计量，相同像素重新压缩不会降低内容分数。
-
-`--mode legacy` 保留原 v1 八维算法、权重、等级和 Schema v3。新旧分数不能直接混用。完整规则与支持边界见 [v2 规则说明](docs/CONTENT_V2.md)。
-
-完整的安装流程、两项比例推导、JADX 调用链核验、JSON 契约及 Nearish 实例见 [0.4.0 技术设计与结果解读](docs/TECHNICAL_GUIDE_0_4_0.md)；命令参数和常见问题见 [使用说明](docs/USAGE.md)。
+| 文档 | 内容 |
+|---|---|
+| [使用说明](docs/USAGE.md) | 安装、命令、参数、输出目录、结果解读和故障排查 |
+| [v2 规则说明](docs/CONTENT_V2.md) | 内容引擎的处理顺序、匹配、归属、产物差异和支持边界 |
+| [综合相似度规则](docs/OVERALL_SIMILARITY.md) | 自有内容权重、公式、估算状态和敏感性 |
+| [全包产物比例](docs/ARTIFACT_SIMILARITY.md) | 分块字节比例与逐文件 SHA-256 配对规则 |
+| [0.4.0 技术设计与结果解读](docs/TECHNICAL_GUIDE_0_4_0.md) | 实现流程、报告契约、JADX 核验和实例解读 |
+| [JADX 深度核验](docs/DEEP_VERIFICATION.md) | 源码导出、mapping、调用链和证据格式 |
+| [历次验证记录](docs/TECHNICAL_GUIDE_0_4_0.md#12-实现位置与验证证据) | 各阶段的实包样本、测试范围和结果 |
 
 ## 环境要求
 
@@ -102,15 +102,13 @@ uv run aab-compare app-a.aab app-b.aab \
 
 旧命令 `aab-compare compare LEFT RIGHT --ownership-config CONFIG` 和 `--prepare-provenance` 暂时保留兼容，并在 stderr 输出弃用提示。
 
-完整的安装方式、严格归属配置、参数表、结果解读、故障排查和自动化示例见 [详细使用说明](docs/USAGE.md)。
-
 ## 项目结构
 
 ```text
 .
 ├── src/aab_compare/       # CLI、分析器、归属、评分与报告实现
 ├── tests/                 # 单元测试和集成测试
-├── docs/USAGE.md          # 完整使用手册
+├── docs/                  # 使用手册、比较规则和验证记录
 ├── aab-compare.example.toml
 ├── ownership.example.toml
 ├── pyproject.toml
@@ -120,7 +118,7 @@ uv run aab-compare app-a.aab app-b.aab \
 ## 输出
 
 ```text
-output/comparison/
+aab-compare-output/app-a-vs-app-b/
 ├── report.md
 ├── data/analysis.json
 ├── data/schema.json
@@ -128,16 +126,18 @@ output/comparison/
 │   ├── business_code/*.txt
 │   ├── long_methods/*.txt
 │   ├── images/*.png
+│   ├── file-sha256.jsonl
 │   └── ...
 └── logs/run.json
 ```
 
 - `report.md`：默认展示自有内容与全包产物两个相似度比例，以及六项内容明细、双向覆盖率、归因、JADX 核验、产物差异和覆盖缺口。
-- `analysis.json`：默认 Schema v5 稳定结果，内容规则 `content-v2.1`；`overall_similarity` 提供自有内容比例（`owned-weighted-v1`），`artifact_comparison.similarity` 提供全包产物比例（`artifact-chunks-v1`）。`aggregate` 为 `null`，`ownership.strategy` 标明 `strict_provenance` 或 `heuristic_aab`。legacy 仍为 v3。
+- `data/analysis.json` 保存各项结果、规则版本与文件清单。`ownership.strategy` 记录归属方式 `strict_provenance` 或 `heuristic_aab`。v5 的 `aggregate` 为 `null`。
 - `schema.json`：用于校验结构化结果的 JSON Schema Draft 2020-12 定义。
 - `run.json`：缓存命中、工具路径和本次运行信息；这些易变信息不会写入稳定报告。
 - 代码证据：DEX 指纹详情，以及 `evidence/deep/` 下的全量源码归档、R8 mapping、逐方法核验、完整调用图和关键实现。
 - 图片证据：从双方 AAB 直接提取并生成成对缩略图。
+- `evidence/file-sha256.jsonl` 每行记录一次文件配对、新增或删除，含两侧路径和完整 SHA-256。缺少文件的一侧为 `null`。
 
 ## Legacy 评分
 

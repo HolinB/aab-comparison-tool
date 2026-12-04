@@ -4,6 +4,7 @@ from copy import deepcopy
 from typing import Any
 
 from ..schema import ANALYSIS_JSON_SCHEMA
+from . import FILE_SHA256_RULE_VERSION
 
 
 def schema() -> dict[str, Any]:
@@ -395,8 +396,10 @@ def scored_schema() -> dict[str, Any]:
     }
     overall["required"] = list(overall["properties"])
     result["properties"]["overall_similarity"] = overall
-    # Optional so existing v5 reports remain valid. New CLI reports always populate it.
-    result["properties"]["artifact_comparison"]["properties"]["similarity"] = artifact_schema()
+    # Existing v5 reports may predate either rule.
+    artifact = result["properties"]["artifact_comparison"]["properties"]
+    artifact["similarity"] = artifact_schema()
+    artifact["file_sha256"] = file_sha256_schema()
     return result
 
 
@@ -474,6 +477,62 @@ def artifact_schema() -> dict[str, Any]:
                 "else": {"properties": {"score": {"type": "null"}}},
             }
         ],
+    }
+
+
+def file_sha256_schema() -> dict[str, Any]:
+    file_side = {
+        "type": ["object", "null"],
+        "properties": {
+            "path": {"type": "string"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        },
+        "required": ["path", "sha256"],
+        "additionalProperties": False,
+    }
+    entry = {
+        "type": "object",
+        "properties": {"status": {"type": "string"}, "left": file_side, "right": file_side},
+        "required": ["status", "left", "right"],
+        "additionalProperties": False,
+        "oneOf": [
+            {
+                "properties": {
+                    "status": {"enum": ["unchanged", "moved", "modified"]},
+                    "left": {"type": "object"},
+                    "right": {"type": "object"},
+                }
+            },
+            {
+                "properties": {
+                    "status": {"const": "added"},
+                    "left": {"type": "null"},
+                    "right": {"type": "object"},
+                }
+            },
+            {
+                "properties": {
+                    "status": {"const": "removed"},
+                    "left": {"type": "object"},
+                    "right": {"type": "null"},
+                }
+            },
+        ],
+    }
+    count = {"type": "integer", "minimum": 0}
+    properties = {
+        "rule_version": {"const": FILE_SHA256_RULE_VERSION},
+        "left_files": count,
+        "right_files": count,
+        "matched_files": count,
+        "score": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+        "entries": {"type": "array", "items": entry},
+    }
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
     }
 
 

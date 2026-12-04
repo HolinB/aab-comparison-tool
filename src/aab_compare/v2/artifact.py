@@ -1,10 +1,55 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from typing import Any
 
+from . import FILE_SHA256_RULE_VERSION
 from .images import visual_similarity
 from .model import Profile, digest
+
+
+def compare_file_sha256(
+    left: dict[str, dict[str, Any]], right: dict[str, dict[str, Any]], unchanged: list[str]
+) -> dict[str, Any]:
+    pairs: list[tuple[str, str | None, str | None]] = [
+        ("unchanged", path, path) for path in unchanged
+    ]
+    remaining_left = set(left).difference(unchanged)
+    remaining_right = set(right).difference(unchanged)
+    by_hash: dict[str, deque[str]] = defaultdict(deque)
+    for path in sorted(remaining_right):
+        by_hash[right[path]["sha256"]].append(path)
+
+    # Match whole payloads before attributing changes to paths, including filename swaps.
+    for path in sorted(remaining_left):
+        candidates = by_hash.get(left[path]["sha256"])
+        if candidates:
+            other = candidates.popleft()
+            pairs.append(("moved", path, other))
+            remaining_left.remove(path)
+            remaining_right.remove(other)
+    matched = len(pairs)
+    modified = remaining_left & remaining_right
+    pairs.extend(("modified", path, path) for path in sorted(modified))
+    pairs.extend(("removed", path, None) for path in sorted(remaining_left - modified))
+    pairs.extend(("added", None, path) for path in sorted(remaining_right - modified))
+
+    total = len(left) + len(right)
+    return {
+        "rule_version": FILE_SHA256_RULE_VERSION,
+        "left_files": len(left),
+        "right_files": len(right),
+        "matched_files": matched,
+        "score": round(200 * matched / total, 6) if total else None,
+        "entries": [
+            {
+                "status": status,
+                "left": {"path": a, "sha256": left[a]["sha256"]} if a is not None else None,
+                "right": {"path": b, "sha256": right[b]["sha256"]} if b is not None else None,
+            }
+            for status, a, b in pairs
+        ],
+    }
 
 
 def native_difference(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
@@ -197,6 +242,7 @@ def compare_artifacts(left: Profile, right: Profile) -> dict[str, Any]:
             )
     return {
         "archive_sha256_equal": left.sha256 == right.sha256,
+        "file_sha256": compare_file_sha256(a, b, unchanged),
         "archive_size_delta": right.size - left.size,
         "zip_order_equal": left.metadata["zip_order_hash"] == right.metadata["zip_order_hash"],
         "zip_comment_equal": left.metadata["zip_comment_hash"]

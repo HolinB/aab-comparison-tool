@@ -344,6 +344,29 @@ def markdown(result: Result) -> str:
         "",
         "上表按完整文件是否一致统计。顶部全包比例使用内容分块，可保留已修改文件中的"
         "相同内容；两者的粒度不同，都不表示语义相似度。",
+        "",
+        "### 文件 SHA-256 规则",
+        "",
+    ]
+    file_sha256 = artifact.get("file_sha256")
+    if file_sha256 is None:
+        lines.append("本次报告的文件 SHA-256 匹配率未计算。")
+    else:
+        lines += [
+            f"规则 `{file_sha256['rule_version']}`。A 有 {file_sha256['left_files']} 个文件，"
+            f"B 有 {file_sha256['right_files']} 个文件，其中 {file_sha256['matched_files']} 对"
+            f"文件的完整 SHA-256 相同。文件匹配率为 **{percent(file_sha256['score'])}**。",
+            "",
+            "匹配率按 `200 × 匹配对数 / (A 文件数 + B 文件数)` 计算。"
+            "计入同路径同内容（`unchanged`）与异路径同内容（`moved`）。"
+            "剩余条目分别标记为同路径修改（`modified`）、新增（`added`）或删除（`removed`）。",
+            "",
+            "[逐文件 SHA-256 配对明细](evidence/file-sha256.jsonl)",
+        ]
+    lines += [
+        "",
+        "### 全包图片",
+        "",
         f"全包图片配对 {len(artifact['image_comparison'])} 项；"
         f"规范化像素一致 {sum(x['pixel_equal'] is True for x in artifact['image_comparison'])} 项。"
         "包含公共依赖图片，其视觉证据见 JSON，不计入自有主分。",

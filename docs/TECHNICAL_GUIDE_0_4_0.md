@@ -1,6 +1,6 @@
 # AAB Compare 0.4.0 技术设计与结果解读
 
-文档日期：2026-10-15。适用版本：`aab-compare 0.4.0`，默认内容引擎 v2、Schema v5。本文按当前实现说明比较范围、计算过程、源码核验、接口和使用边界；真实样本数值来自 2026-10-14 已保存的 Nearish 验证报告。
+本文适用于 `aab-compare 0.4.0` 的默认 v2 引擎和 Schema v5。2026-12-04 补充了逐文件 SHA-256 规则。Nearish 实例沿用 2026-10-14 保存的验证数据。
 
 ## 1. 两个比例分别回答什么
 
@@ -23,12 +23,13 @@
 | 默认内容规则 | `content-v2.1` | 类型化解析、归属、匹配和静态核验 |
 | 自有内容融合规则 | `owned-weighted-v1` | 五项互斥内容的权重、估算及范围 |
 | 全包分块规则 | `artifact-chunks-v1` | 所有解压文件的分块与计量 |
+| 逐文件 SHA-256 规则 | `file-sha256-v1` | 完整文件配对、匹配率与逐条路径证据 |
 | 默认报告 | Schema v5 | 六项维度、两项比例、源码核验、产物诊断和清单 |
 | 历史兼容入口 | `--mode legacy`，Schema v3 | 原 v1 八维算法、权重和等级 |
 
 0.3.0 引入 v2 完整静态分析及 Schema v4；0.4.0 增加默认 JADX 深度核验，后续综合计分扩展使用 Schema v5。v5 中 `aggregate` 仍为 `null`，新自有内容分写入 `overall_similarity`，不复用 legacy 的综合分。
 
-`artifact_comparison.similarity` 在 v5 Schema 中为可选字段，以兼容此前的 v5 报告。当前完整 CLI 默认计算该字段；只消费内存画像的低层 `v2.runner.compare_profiles` 不读取实际 AAB，无法计算分块结果，报告显示“未计算”。旧 Python `cli.execute_compare` 的默认引擎仍为 v1；新 Python 集成须显式选择 `engine_version="v2"` 和适用模式。
+默认 CLI 计算 `artifact_comparison.similarity` 和 `artifact_comparison.file_sha256`。两项在 v5 Schema 中均为可选，缺失表示该次比较未计算此项。低层 `v2.runner.compare_profiles` 能使用画像中的文件哈希完成逐文件比较，分块比例需要完整 CLI 读取 AAB 或其分块缓存。旧 Python 入口 `cli.execute_compare` 默认使用 v1，新 Python 集成须显式选择 `engine_version="v2"` 和适用模式。
 
 新旧规则的分数不能直接横向比较。做版本趋势分析时，应固定输入、规则、工具版本、归属证据和配置，或用新规则重新分析历史样本。
 
@@ -191,7 +192,9 @@ S_owned = Σ(i ∈ I) effective_weight_i × S_i / 100
 
 `complete_weight`、`estimated_weight`、`missing_weight` 是有效权重占比，不是准确率或解析覆盖率。上下界按维度的可用范围加权；分母无法确定的维度使用整个 0–100% 域。范围以当前归属和规则为条件，不是统计置信区间。
 
-## 7. 全包产物比例的详细规则
+## 7. 全包分块与逐文件 SHA-256
+
+### 7.1 分块字节比例
 
 分块对象是每个 ZIP 文件条目的**解压字节序列**。固定 Gear64 内容边界算法：最小块 2,048 字节，最大块 32,768 字节，边界掩码 8,191；末尾保留剩余块。完整 SHA-256 加块长度用于识别相同分块。
 
@@ -211,6 +214,10 @@ coverage_B = M / payload_bytes_B
 内容边界有助于在插入或追加后重新匹配主体，但局部修改也可能使整个块失配；尾部追加会改变原来的尾块。因此该比例不是最小字节编辑距离，也不是精确未修改字节占比。100% 仅表示同组分块多重集合一致，不能推出文件组织、顺序或整个 AAB 字节完全相同；完整一致仍查看 AAB SHA-256。
 
 `status = complete` 表示全部文件字节已读取、长度已核对并计入分母，不能提升语义解析或源码核验状态。读取失败或输入哈希变化会终止此次比较，不生成伪完整分数。更完整的缓存和边界说明见 [全包产物规则](ARTIFACT_SIMILARITY.md)。
+
+### 7.2 如何复算逐文件匹配率
+
+例如 A 有 3 个文件，B 有 4 个，其中一对同路径同内容、一对改名同内容、一对同路径内容修改，B 还新增一个文件。此时 `matched_files = 2`，匹配率为 `200 × 2 / (3 + 4) = 57.142857%`。大文件与空文件各计一个条目。报告按两位小数显示为 57.14%。每对文件的原始路径和哈希可在 `evidence/file-sha256.jsonl` 逐行核对。[逐文件规则与边界](ARTIFACT_SIMILARITY.md#文件-sha-256-规则)
 
 ## 8. 默认 JADX 深度交叉核验
 
@@ -267,6 +274,7 @@ output/a-vs-b/
 │   ├── analysis.json
 │   └── schema.json
 ├── evidence/
+│   ├── file-sha256.jsonl
 │   ├── business_code/、long_methods/、images/ 等摘要
 │   └── deep/
 │       ├── comparisons.jsonl
@@ -283,6 +291,7 @@ output/a-vs-b/
 | `schema_version` / `rule_version` | 先确认接口和算法版本 |
 | `overall_similarity` | 按 status 选择 score 或 estimated_score；不得把 null 转成 0 |
 | `artifact_comparison.similarity` | 读取全包比例、字节分母、类别和限制；旧 v5 缺字段时显示未计算 |
+| `artifact_comparison.file_sha256` | `left_files`、`right_files` 为两侧文件数，`matched_files` 为完整哈希相同的配对数，`score` 为文件匹配率，`entries` 与 JSONL 明细逐条对应 |
 | `dimensions` | 六项内容结果及分母、部分结果、解析覆盖、归属和匹配证据 |
 | `deep_verification` | 独立读取整体状态、两侧覆盖、映射、配对结论和调用链证据 |
 | `inventory.left/right` | 每个文件的路径、模块、类别、字节数、哈希、解析器、状态、原因、归属和计分去向 |
@@ -290,7 +299,7 @@ output/a-vs-b/
 | `config_snapshot` | 记录本次阈值、权重及配置 |
 | `aggregate` | 新版固定为 null；只在 legacy 使用旧含义 |
 
-以下为 Nearish 结果的字段节选，省略其他必需字段，不能单独作为完整 Schema 文档校验：
+以下节选来自 Nearish 历史报告，该次比较早于逐文件 SHA-256 规则。做完整 Schema 校验时使用原报告的 `data/analysis.json`。
 
 ```json
 {
@@ -409,6 +418,7 @@ JADX 自身退出码 3 表示完成但存在方法错误，可保存部分输出
 | 0.4.0 深度核验 | [VERIFICATION_0_4_0](VERIFICATION_0_4_0.md)，258 项 | 含 34 项临时测试；真实 javac → D8 → JADX、mapping、递归及长链、缓存和实包重现 |
 | 自有内容融合 | [VERIFICATION_OVERALL](VERIFICATION_OVERALL.md)，250 项 | 含 26 项临时测试；权重、N/A、估算、范围、Schema 和真实样本复算 |
 | 双比例 | [VERIFICATION_DUAL_SIMILARITY](VERIFICATION_DUAL_SIMILARITY.md)，237 项 | 含 13 项临时测试；分块、重复计量、隔离、缓存、对称性和安装包 |
+| 逐文件 SHA-256 | 2026-12-04，双向 CLI 样例 | 3 个与 4 个文件中匹配 2 对，两个方向均为 57.142857%。JSONL 与 JSON 明细逐条一致，4 份历史 v5 报告通过新 Schema 校验 |
 
 上述各轮临时测试及支持文件按项目要求在记录结果后删除。原有 9 个测试文件、224 项测试保留；生产编译、Ruff、Mypy、打包及安装检查的实际结果记在相应验证记录中。新增规则回归时应继续覆盖受控反例，并区分源码静态证据、产物证据和设备运行证据。
 
